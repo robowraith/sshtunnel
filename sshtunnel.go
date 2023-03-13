@@ -4,9 +4,10 @@ import (
   "github.com/kevinburke/ssh_config"
   "fmt"
   "os"
-  "exec"
+  "os/exec"
   "path/filepath"
   "strings"
+  "bytes"
 )
 type Tunnel struct {
   Name       string
@@ -15,30 +16,34 @@ type Tunnel struct {
   Active     bool
 }
 
-func get_tunnels(*ssh_cfg) []tunnels {
+func get_tunnels(tunnels *[]Tunnel) bool {
+  // decode ~/.ssh/config
+  ssh_cfg_file, _ := os.Open(filepath.Join(os.Getenv("HOME"), ".ssh", "config"))
+  ssh_cfg, _ := ssh_config.Decode(ssh_cfg_file)
   for _, host := range ssh_cfg.Hosts {
     for _, pattern := range host.Patterns {
       tunnelid := fmt.Sprint(pattern)
-      server := host.Hostname
       if strings.Contains(tunnelid, "*") {
         continue
       }
       if strings.Contains(tunnelid, "tunnel") || strings.Contains(tunnelid, "ipmi"){
         tunnel := Tunnel{
-          Name:       strings.Join(strings.Split(tunnelid, "_")[0:], " "),
+          Name:       strings.Title(strings.Join(strings.Split(tunnelid, "_")[0:], " ")),
           Identifier: tunnelid,
-          Active: is_tunnel_active(tunnelid)
+          Active:     is_tunnel_active(tunnelid),
         }
+        *tunnels = append(*tunnels, tunnel)
       }
     }
   }
+  return true
 }
 
 func is_tunnel_active(tunnelid string) bool {
-  socket := "/tmp/ssh_sockets_" + tunnelid
-  _, err := exec("ssh", "-S", socket, "-O", "check")
   var active bool
-  if err != nil {
+  socket := "/tmp/ssh_socket_" + tunnelid
+  _, result := exec.Command("/usr/bin/ssh", "-S", socket, "-O", "check", tunnelid).Output()
+  if result != nil {
     active = false
   } else {
     active = true
@@ -46,28 +51,60 @@ func is_tunnel_active(tunnelid string) bool {
   return active
 }
 
-func start_tunnel(tunnelid string, server string) {
-  _, _ := exec("ssh", "tunnelid")
+func start_tunnel(tunnelid string) {
+  err := exec.Command("/usr/bin/ssh", tunnelid).Start()
+  if err != nil {
+    fmt.Println("Error 2", err)
   }
 }
 
 func stop_tunnel(tunnelid string) {
-  socket := "/tmp/ssh_sockets_" + tunnelid
-  _, _ := exec("ssh", "-S", socket, "-O", "exit")
+  socket := "/tmp/ssh_socket_" + tunnelid
+  err := exec.Command("/usr/bin/ssh", "-S", socket, "-O", "exit", tunnelid).Start()
+  if err != nil {
+    fmt.Println("Error 3", err)
+  }
 }
-/*
-func display_tunnels(tunnels []Tunnel, active []int) {
 
+func display_tunnels(tunnels []Tunnel, active *[]int) string {
+  active_tunnels := strings.Trim(strings.Join(strings.Fields(fmt.Sprint(*active)), ","), "[]")
+  var tunnels_names []string
+  var output bytes.Buffer
+  for _, tunnel := range(tunnels) {
+    tunnels_names = append(tunnels_names, tunnel.Name)
+  }
+  cmd := exec.Command("/usr/bin/rofi", "-i", "-dmenu", "-no-custom", "-a", active_tunnels)
+  cmd.Stdin = strings.NewReader(strings.Join(tunnels_names, "\n"))
+  cmd.Stdout = &output
+  err := cmd.Run()
+  if err != nil {
+    fmt.Println("Error 4")
+  }
+  return output.String()
 }
 
-*/
 func main() {
-  if err := os.Mkdir("/tmp/ssh_sockets", os.ModePerm); err != nil {
-        log.Fatal(err)
+  //create array of Tunnel-objects
+  var tunnels []Tunnel
+  // get all ssh tunnels from config
+  get_tunnels(&tunnels)
+  // extract active tunnels from tunnels an put index into active_tunnels
+  var active_tunnels [] int
+  for index, tunnel := range(tunnels) {
+    if tunnel.Active {
+      active_tunnels = append(active_tunnels, index)
     }
-
-  ssh_cfg_file, _ := os.Open(filepath.Join(os.Getenv("HOME"), ".ssh", "config"))
-  ssh_cfg, _ := ssh_config.Decode(ssh_cfg_file)
-
-  get_tunnels(*ssh_cfg)
+  }
+  choice := display_tunnels(tunnels, &active_tunnels)
+  // if "choice" is active, call stop_tunnel, otherwise call start_tunnel
+  for _, tunnel := range(tunnels) {
+    if tunnel.Name == strings.TrimSpace(choice) {
+      if tunnel.Active {
+        stop_tunnel(tunnel.Identifier)
+      } else {
+        start_tunnel(tunnel.Identifier)
+      }
+      break
+    }
+  }
 }
