@@ -56,6 +56,7 @@ func start_tunnel(tunnelid string) {
   if err != nil {
     fmt.Println("Error 2", err)
   }
+  // TODO: Handle errors correctly
 }
 
 func stop_tunnel(tunnelid string) {
@@ -64,6 +65,7 @@ func stop_tunnel(tunnelid string) {
   if err != nil {
     fmt.Println("Error 3", err)
   }
+  // TODO: Handle errors correctly
 }
 
 func display_tunnels(tunnels []Tunnel, active *[]int) string {
@@ -73,12 +75,21 @@ func display_tunnels(tunnels []Tunnel, active *[]int) string {
   for _, tunnel := range(tunnels) {
     tunnels_names = append(tunnels_names, tunnel.Name)
   }
-  cmd := exec.Command("/usr/bin/rofi", "-i", "-dmenu", "-no-custom", "-a", active_tunnels)
+  rofi_theme := "~/.config/rofi/jossh.rasi"
+  cmd := exec.Command("/usr/bin/rofi", "-config", rofi_theme, "-i", "-dmenu", "-p", "SSH-Tunnel:", "-no-custom", "-a", active_tunnels)
   cmd.Stdin = strings.NewReader(strings.Join(tunnels_names, "\n"))
   cmd.Stdout = &output
   err := cmd.Run()
   if err != nil {
-    fmt.Println("Error 4")
+    if fmt.Sprint(err) == "exit status 1" {
+      notifier_message := "Nothing selected"
+      dunst_err := exec.Command("/usr/bin/dunstify", notifier_message, "-t", "1000").Start()
+        if dunst_err != nil {
+          fmt.Println("Error in Dunstify")
+        }
+    } else {
+    fmt.Println(err)
+    }
   }
   return output.String()
 }
@@ -88,7 +99,7 @@ func main() {
   var tunnels []Tunnel
   // get all ssh tunnels from config
   get_tunnels(&tunnels)
-  // extract active tunnels from tunnels an put index into active_tunnels
+  // extract active tunnels from tunnels and put index into active_tunnels
   var active_tunnels [] int
   for index, tunnel := range(tunnels) {
     if tunnel.Active {
@@ -96,12 +107,21 @@ func main() {
     }
   }
   choice := display_tunnels(tunnels, &active_tunnels)
-  // if "choice" is active, call stop_tunnel, otherwise call start_tunnel
   for _, tunnel := range(tunnels) {
     if tunnel.Name == strings.TrimSpace(choice) {
       if tunnel.Active {
+        notifier_message := "Stoping " + tunnel.Name
+        err := exec.Command("/usr/bin/dunstify", notifier_message, "-u", "critical", "-t", "1000").Start()
+        if err != nil {
+          fmt.Println("Error in Dunstify")
+        }
         stop_tunnel(tunnel.Identifier)
       } else {
+        notifier_message := "Starting " + tunnel.Name
+        err := exec.Command("/usr/bin/dunstify", notifier_message, "-t", "1000").Start()
+        if err != nil {
+          fmt.Println("Error in Dunstify")
+        }
         start_tunnel(tunnel.Identifier)
       }
       break
